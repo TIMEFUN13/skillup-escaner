@@ -70,6 +70,23 @@
   .btns { display:flex; gap:8px; }
   .btns button { flex:1; }
   .err { color:#f19a96; }
+  .cobro { position:absolute; inset:0; z-index:4; display:flex; align-items:flex-end; background:rgba(10,20,13,.55); }
+  .cobro .sh { width:100%; background:var(--cream); color:var(--forest); border-radius:24px 24px 0 0; padding:20px max(18px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); display:flex; flex-direction:column; gap:12px; max-height:100%; overflow:auto; }
+  .cobro .ey { font-size:12px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; color:var(--warn); }
+  .cobro h2 { margin:0; font:900 24px/1.15 var(--f-display); }
+  .cobro p { margin:0; color:#3d4f3f; font-size:15px; }
+  .cobro .al { background:var(--warn-soft); color:#5a3a06; border-radius:14px; padding:10px 12px; font-size:14px; }
+  .cobro .mt { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .cobro .mt button { min-height:48px; border-radius:14px; background:#fff; color:var(--forest); font-weight:700; border:2px solid #d9dccb; }
+  .cobro .mt button[aria-pressed="true"] { border-color:var(--brand); background:#e6efdc; }
+  .cobro label { font-size:14px; font-weight:700; }
+  .cobro input { width:100%; min-height:48px; margin-top:6px; border-radius:12px; border:2px solid #d9dccb; padding:0 12px; font:inherit; color:var(--forest); background:#fff; }
+  .cobro .er { color:var(--bad); font-size:14px; font-weight:700; }
+  .cobro .ac { display:flex; gap:8px; }
+  .cobro .ac button { min-height:50px; border-radius:14px; font-weight:800; }
+  .cobro .no { flex:1; background:#e9e6da; color:var(--forest); }
+  .cobro .si { flex:2; background:var(--brand); color:#fff; }
+  .cobro .si:disabled { opacity:.6; }
   @media (prefers-reduced-motion: reduce) { .frame .ln { animation:none; top:50%; } .result { transition:none; } }
 </style>
 </head>
@@ -86,6 +103,16 @@
       <p id="startTxt">Apunta al QR de cada miembro. Se registra solo, sin tocar nada.</p>
       <button class="big" id="go">Abrir cámara</button>
     </div>
+    <div class="cobro" id="cobro" hidden role="dialog" aria-modal="true" aria-labelledby="cbT"><div class="sh">
+      <div class="ey">First session</div>
+      <h2 id="cbT">Cobrar</h2>
+      <p id="cbN"></p>
+      <div class="al" id="cbAl" hidden></div>
+      <div><b style="font-size:14px">¿Cómo pagó?</b><div class="mt" id="cbM" style="margin-top:6px"><button type="button" data-m="Efectivo" aria-pressed="true">Efectivo</button><button type="button" data-m="Yape" aria-pressed="false">Yape</button><button type="button" data-m="Plin" aria-pressed="false">Plin</button><button type="button" data-m="Transferencia" aria-pressed="false">Transferencia</button></div></div>
+      <div id="cbRw" hidden><label for="cbR">N.º de operación <span style="font-weight:400">(opcional)</span></label><input id="cbR" inputmode="numeric" autocomplete="off" maxlength="40"></div>
+      <div class="er" id="cbE" role="alert" hidden></div>
+      <div class="ac"><button type="button" class="no" id="cbNo">Cancelar</button><button type="button" class="si" id="cbSi">Cobrar</button></div>
+    </div></div>
     <div class="result" id="res"><div class="ic" id="resIc">✓</div><div><b id="resT"></b><span id="resS"></span></div></div>
   </div>
   <footer>
@@ -127,7 +154,7 @@
       .then(function (j) { if (!j.ok) throw new Error(j.e || 'Error'); return j.v; });
   }
   var MSG = {
-    ok: ['ok', '✓', 'Registrado'], first_session: ['warn', '★', 'First session'], ya_registrado: ['warn', '=', 'Ya estaba registrado'],
+    ok: ['ok', '✓', 'Registrado'], first_session: ['ok', '✓', 'First session pagada · registrada'], debe_first_session: ['warn', 'S/', 'Debe su first session'], ya_registrado: ['warn', '=', 'Ya estaba registrado'],
     sin_creditos: ['bad', '!', 'Sin créditos'], paquete_vencido: ['bad', '!', 'Paquete vencido'], qr_invalido: ['bad', '?', 'QR no válido'], sesion_no_valida: ['bad', '!', 'La sesión no está abierta'],
   };
   var hideT = null;
@@ -167,17 +194,86 @@
     $('stage').classList.add('busy');
     show('wait', '…', 'Registrando…', '', 0);
     post('escanear', { sesion_id: cfg.s, qr: txt }).then(function (r) {
-      var m = MSG[r.codigo] || ['bad', '!', r.codigo];
-      var sub = r.nombre ? r.nombre + (r.restantes != null ? ' · le quedan ' + r.restantes + ' créditos' : '') : '';
-      show(m[0], m[1], m[2], sub, 3200); beep(m[0] === 'ok');
       if (r.asistentes != null) $('cnt').textContent = r.asistentes;
-      addRecent(m[0], r.nombre || m[2]);
+      // Prospecto sin crédito: no se registró. Se abre el cobro de la first session (efectivo, Yape, Plin o transferencia).
+      if (r.codigo === 'debe_first_session') { beep(false); abrirCobro(r, txt); return; }
+      mostrarRes(r);
     }).catch(function (e) {
       if (/SESION_EXPIRADA/.test(e.message)) show('bad', '!', 'Tu sesión expiró', 'Vuelve a la app e ingresa de nuevo.', 0);
       else show('bad', '!', 'No se pudo registrar', 'Revisa tu conexión. ' + e.message, 4000);
       beep(false);
-    }).then(function () { busy = false; $('stage').classList.remove('busy'); });
+    }).then(function () { if (!cobro) { busy = false; $('stage').classList.remove('busy'); } });
   }
+  function mostrarRes(r) {
+    var m = MSG[r.codigo] || ['bad', '!', r.codigo];
+    var extra = [];
+    if (r.cobrado != null) extra.push('cobró ' + soles(r.cobrado) + (r.metodoPago ? ' · ' + r.metodoPago : ''));
+    else if (r.restantes != null) extra.push('le quedan ' + r.restantes + ' crédito' + (r.restantes === 1 ? '' : 's'));
+    if (r.creditoReutilizado === 'cancelada_tarde') extra.push('usa el crédito de su cancelación tardía');
+    else if (r.creditoReutilizado === 'no_show') extra.push('usa el crédito que se le cobró por su falta');
+    var sub = (r.nombre || '') + (extra.length ? ' · ' + extra.join(' · ') : '');
+    if (r.avisoCapacidad) sub += (sub ? '. ' : '') + r.avisoCapacidad + ' (quedó registrado igual)';
+    if (r.aviso) sub += (sub ? '. ' : '') + r.aviso;
+    var t = r.codigo === 'first_session' && r.cobrado != null ? 'First session cobrada · registrada' : m[2];
+    show(m[0], m[1], t, sub, r.avisoCapacidad || r.aviso ? 6000 : 3200); beep(m[0] === 'ok');
+    addRecent(m[0], r.nombre || t);
+  }
+
+  // ── Cobro de la first session (el servidor responde «debe_first_session»; no hay clase gratis) ──
+  var cobro = null;
+  function soles(n) { n = Number(n) || 0; return 'S/\u00a0' + (n % 1 ? n.toFixed(2) : String(n)); }
+  function metodo() { var b = document.querySelector('#cbM [aria-pressed="true"]'); return b ? b.getAttribute('data-m') : 'Efectivo'; }
+  Array.prototype.forEach.call(document.querySelectorAll('#cbM button'), function (b) {
+    b.onclick = function () {
+      Array.prototype.forEach.call(document.querySelectorAll('#cbM button'), function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      $('cbRw').hidden = b.getAttribute('data-m') === 'Efectivo';
+    };
+  });
+  function abrirCobro(r, txt) {
+    cobro = { r: r, qr: txt, forzar: false };
+    var pr = soles(r.precio != null ? r.precio : 25);
+    $('res').classList.remove('show');
+    $('cbT').textContent = 'Cobrar ' + pr;
+    $('cbN').textContent = (r.nombre || 'Esta persona') + ' aún no paga su primera clase. Cobra aquí y queda registrada su asistencia.';
+    var pp = r.pagoPendiente;
+    $('cbAl').hidden = !pp;
+    $('cbAl').textContent = pp ? 'Tiene un pago en revisión' + (pp.monto != null ? ' de ' + soles(pp.monto) : '') + (pp.metodo ? ' por ' + pp.metodo : '') + '. Si ya pagó así, pide al equipo que lo valide en vez de cobrar otra vez.' : '';
+    $('cbE').hidden = true; $('cbR').value = '';
+    document.querySelector('#cbM [data-m="Efectivo"]').onclick();
+    $('cbSi').disabled = false; $('cbSi').textContent = 'Cobrar ' + pr + ' y registrar';
+    $('cobro').hidden = false; $('cbSi').focus();
+    addRecent('warn', r.nombre || 'Debe su first session');
+  }
+  function cerrarCobro() {
+    cobro = null; $('cobro').hidden = true;
+    busy = false; $('stage').classList.remove('busy'); lastAt = Date.now();
+  }
+  $('cbNo').onclick = function () { show('warn', 'S/', 'No se registró', 'La first session no se cobró.', 3000); cerrarCobro(); };
+  $('cbSi').onclick = function () {
+    if (!cobro) return;
+    var c = cobro, ref = $('cbR').value.trim();
+    $('cbSi').disabled = true; $('cbSi').textContent = 'Cobrando…'; $('cbE').hidden = true;
+    var p = { sesion_id: cfg.s, qr: c.qr, miembro_id: c.r.miembro_id, metodo: metodo() };
+    if (ref && metodo() !== 'Efectivo') p.referencia = ref;
+    if (c.forzar) p.forzar = true;
+    post('cobrarFirstSession', p).then(function (r) {
+      if (r.asistentes != null) $('cnt').textContent = r.asistentes;
+      cerrarCobro(); mostrarRes(r);
+    }).catch(function (e) {
+      var msg = String(e.message || e);
+      $('cbSi').disabled = false;
+      if (/^ALERTA:/.test(msg) && !c.forzar) {
+        // Tiene un pago en revisión: el servidor pide confirmar antes de cobrar otra vez.
+        c.forzar = true;
+        $('cbAl').hidden = false; $('cbAl').textContent = msg.replace(/^ALERTA:\s*/, '') + ' ¿Igual cobras aquí?';
+        $('cbSi').textContent = 'Cobrar igual';
+        return;
+      }
+      $('cbSi').textContent = 'Reintentar';
+      $('cbE').hidden = false;
+      $('cbE').textContent = /SESION_EXPIRADA/.test(msg) ? 'Tu sesión expiró. Vuelve a la app e ingresa de nuevo.' : msg;
+    });
+  };
 
   // Lector propio: cámara en vivo con getUserMedia; decodifica con el detector nativo (Android/Chrome) o con jsQR (iPhone y el resto).
   var stream = null, video = null, raf = 0, decoding = false, lastFrame = 0, running = false;
